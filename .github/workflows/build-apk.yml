@@ -1,1 +1,104 @@
+name: Build APK
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Create Android project
+        run: |
+          mkdir -p android/app/src/main/res/drawable android/app/src/main/res/values
+          cp icon-512.png android/app/src/main/res/drawable/ic_app.png
+          cat > android/settings.gradle <<'END'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "DentalCare"
+          include ":app"
+          END
+          cat > android/gradle.properties <<'END'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2g
+          END
+          cat > android/build.gradle <<'END'
+          plugins { id "com.android.application" version "8.7.3" apply false }
+          END
+          cat > android/app/build.gradle <<'END'
+          plugins { id "com.android.application" }
+          android {
+              namespace "io.github.mname7652.dentalhistory"
+              compileSdk 35
+              defaultConfig {
+                  applicationId "io.github.mname7652.dentalhistory"
+                  minSdk 23
+                  targetSdk 35
+                  versionCode Integer.parseInt(System.getenv("GITHUB_RUN_NUMBER") ?: "1")
+                  versionName "1." + (System.getenv("GITHUB_RUN_NUMBER") ?: "1")
+              }
+              signingConfigs {
+                  release {
+                      storeFile file("release.p12")
+                      storeType "pkcs12"
+                      storePassword System.getenv("KEY_PASSWORD")
+                      keyAlias "dental"
+                      keyPassword System.getenv("KEY_PASSWORD")
+                  }
+              }
+              buildTypes { release { signingConfig signingConfigs.release } }
+              lint { checkReleaseBuilds false }
+          }
+          dependencies { implementation "com.google.androidbrowserhelper:androidbrowserhelper:2.5.0" }
+          END
+          cat > android/app/src/main/res/values/strings.xml <<'END'
+          <resources>
+            <string name="app_name">Dental Care</string>
+            <string name="asset_statements">[{\"relation\": [\"delegate_permission/common.handle_all_urls\"], \"target\": {\"namespace\": \"web\", \"site\": \"https://mname7652.github.io\"}}]</string>
+          </resources>
+          END
+          cat > android/app/src/main/AndroidManifest.xml <<'END'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET" />
+            <application android:label="@string/app_name" android:icon="@drawable/ic_app" android:allowBackup="false">
+              <meta-data android:name="asset_statements" android:resource="@string/asset_statements" />
+              <activity android:name="com.google.androidbrowserhelper.trusted.LauncherActivity"
+                  android:theme="@android:style/Theme.Translucent.NoTitleBar" android:exported="true">
+                <meta-data android:name="android.support.customtabs.trusted.DEFAULT_URL"
+                    android:value="https://mname7652.github.io/dental-history/" />
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN" />
+                  <category android:name="android.intent.category.LAUNCHER" />
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          END
+      - name: Add signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Add the secrets KEYSTORE_B64 and KEY_PASSWORD first"; exit 1
+          fi
+          printf '%s' "$KEYSTORE_B64" | tr -d ' \r\n' | base64 -d > android/app/release.p12
+      - name: Build APK
+        env:
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          cd android
+          gradle assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk ../DentalCare.apk
+      - name: Publish to Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v1.${{ github.run_number }}" DentalCare.apk --title "Dental Care 1.${{ github.run_number }}" --notes "Android app"
 
