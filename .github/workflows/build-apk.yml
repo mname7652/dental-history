@@ -17,8 +17,9 @@ jobs:
           gradle-version: "8.9"
       - name: Create Android project
         run: |
-          mkdir -p android/app/src/main/res/drawable android/app/src/main/res/values
+          mkdir -p android/app/src/main/res/drawable android/app/src/main/res/values android/app/src/main/assets android/app/src/main/java/io/github/mname7652/dentalhistory
           cp icon-512.png android/app/src/main/res/drawable/ic_app.png
+          cp index.html android/app/src/main/assets/index.html
           cat > android/settings.gradle <<'END'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
@@ -40,7 +41,7 @@ jobs:
               defaultConfig {
                   applicationId "io.github.mname7652.dentalhistory"
                   minSdk 23
-                  targetSdk 35
+                  targetSdk 34
                   versionCode Integer.parseInt(System.getenv("GITHUB_RUN_NUMBER") ?: "1")
                   versionName "1." + (System.getenv("GITHUB_RUN_NUMBER") ?: "1")
               }
@@ -56,23 +57,20 @@ jobs:
               buildTypes { release { signingConfig signingConfigs.release } }
               lint { checkReleaseBuilds false }
           }
-          dependencies { implementation "com.google.androidbrowserhelper:androidbrowserhelper:2.5.0" }
+          dependencies { implementation "androidx.webkit:webkit:1.12.1" }
           END
           cat > android/app/src/main/res/values/strings.xml <<'END'
           <resources>
             <string name="app_name">Dental Care</string>
-            <string name="asset_statements">[{\"relation\": [\"delegate_permission/common.handle_all_urls\"], \"target\": {\"namespace\": \"web\", \"site\": \"https://mname7652.github.io\"}}]</string>
           </resources>
           END
           cat > android/app/src/main/AndroidManifest.xml <<'END'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-            <uses-permission android:name="android.permission.INTERNET" />
-            <application android:label="@string/app_name" android:icon="@drawable/ic_app" android:allowBackup="false">
-              <meta-data android:name="asset_statements" android:resource="@string/asset_statements" />
-              <activity android:name="com.google.androidbrowserhelper.trusted.LauncherActivity"
-                  android:theme="@android:style/Theme.Translucent.NoTitleBar" android:exported="true">
-                <meta-data android:name="android.support.customtabs.trusted.DEFAULT_URL"
-                    android:value="https://mname7652.github.io/dental-history/" />
+            <application android:label="@string/app_name" android:icon="@drawable/ic_app" android:allowBackup="false"
+                android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true"
+                  android:windowSoftInputMode="adjustResize"
+                  android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode">
                 <intent-filter>
                   <action android:name="android.intent.action.MAIN" />
                   <category android:name="android.intent.category.LAUNCHER" />
@@ -80,6 +78,191 @@ jobs:
               </activity>
             </application>
           </manifest>
+          END
+          cat > android/app/src/main/assets/bridge.js <<'END'
+          window.print=function(){AndroidApp.print()};
+          window.backup=function(){AndroidApp.saveBackup(JSON.stringify(all()))};
+          var st=document.createElement("style");st.textContent=".mic,#vbtn{display:none!important}";document.head.appendChild(st);
+          END
+          cat > android/app/src/main/assets/back.js <<'END'
+          (function(){var v=function(id){var e=document.getElementById(id);return e&&getComputedStyle(e).display!="none"};
+          var top=["tmd","dlg"].filter(v)[0];if(top){document.getElementById(top).style.display="none";return true}
+          if(v("pv")){closePv();return true}
+          if(v("hBack")){document.getElementById("hBack").click();return true}return false})()
+          END
+          cat > android/app/src/main/java/io/github/mname7652/dentalhistory/MainActivity.java <<'END'
+          package io.github.mname7652.dentalhistory;
+
+          import android.app.Activity;
+          import android.content.ActivityNotFoundException;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.print.PrintAttributes;
+          import android.print.PrintManager;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.ValueCallback;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebResourceResponse;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.Toast;
+          import androidx.webkit.WebViewAssetLoader;
+          import java.io.OutputStream;
+          import java.nio.charset.StandardCharsets;
+
+          public class MainActivity extends Activity {
+            private static final int PICK = 1, SAVE = 2;
+            private static final String HOST = "appassets.androidplatform.net";
+            private WebView web;
+            private ValueCallback<Uri[]> fileCallback;
+            private String backupText;
+
+            @Override
+            protected void onCreate(Bundle state) {
+              super.onCreate(state);
+              web = new WebView(this);
+              setContentView(web);
+              WebSettings s = web.getSettings();
+              s.setJavaScriptEnabled(true);
+              s.setDomStorageEnabled(true);
+              s.setUseWideViewPort(true);
+              s.setLoadWithOverviewMode(true);
+              s.setBuiltInZoomControls(true);
+              s.setDisplayZoomControls(false);
+              s.setAllowFileAccess(false);
+              final WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
+                  .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+                  .build();
+              web.setWebViewClient(new WebViewClient() {
+                @Override
+                public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                  return loader.shouldInterceptRequest(r.getUrl());
+                }
+                @Override
+                public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                  if (HOST.equals(r.getUrl().getHost())) return false;
+                  try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, r.getUrl()));
+                  } catch (ActivityNotFoundException e) {
+                    toast("No app can open this");
+                  }
+                  return true;
+                }
+                @Override
+                public void onPageFinished(WebView v, String url) {
+                  v.evaluateJavascript(asset("bridge.js"), null);
+                }
+              });
+              web.setWebChromeClient(new WebChromeClient() {
+                @Override
+                public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
+                  if (fileCallback != null) fileCallback.onReceiveValue(null);
+                  fileCallback = cb;
+                  String types = String.join(",", p.getAcceptTypes());
+                  Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                  i.addCategory(Intent.CATEGORY_OPENABLE);
+                  i.setType(types.startsWith("image") ? "image/*" : "*/*");
+                  i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, p.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
+                  try {
+                    startActivityForResult(i, PICK);
+                  } catch (ActivityNotFoundException e) {
+                    fileCallback.onReceiveValue(null);
+                    fileCallback = null;
+                  }
+                  return true;
+                }
+              });
+              web.addJavascriptInterface(new Bridge(), "AndroidApp");
+              web.loadUrl("https://" + HOST + "/assets/index.html");
+            }
+
+            private class Bridge {
+              @JavascriptInterface
+              public void print() {
+                runOnUiThread(() -> {
+                  PrintManager pm = (PrintManager) getSystemService(Context.PRINT_SERVICE);
+                  PrintAttributes a = new PrintAttributes.Builder()
+                      .setMediaSize(PrintAttributes.MediaSize.ISO_A4).build();
+                  pm.print("Dental Care", web.createPrintDocumentAdapter("Dental Care"), a);
+                });
+              }
+              @JavascriptInterface
+              public void saveBackup(String json) {
+                runOnUiThread(() -> {
+                  backupText = json;
+                  Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                  i.addCategory(Intent.CATEGORY_OPENABLE);
+                  i.setType("application/json");
+                  String day = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(new java.util.Date());
+                  i.putExtra(Intent.EXTRA_TITLE, "dental_backup_" + day + ".json");
+                  try {
+                    startActivityForResult(i, SAVE);
+                  } catch (ActivityNotFoundException e) {
+                    toast("Backup could not be saved");
+                  }
+                });
+              }
+            }
+
+            @Override
+            protected void onActivityResult(int code, int result, Intent data) {
+              if (code == PICK && fileCallback != null) {
+                Uri[] uris = null;
+                if (result == RESULT_OK && data != null) {
+                  if (data.getClipData() != null) {
+                    uris = new Uri[data.getClipData().getItemCount()];
+                    for (int n = 0; n < uris.length; n++) uris[n] = data.getClipData().getItemAt(n).getUri();
+                  } else if (data.getData() != null) {
+                    uris = new Uri[] { data.getData() };
+                  }
+                }
+                fileCallback.onReceiveValue(uris);
+                fileCallback = null;
+              } else if (code == SAVE && result == RESULT_OK && data != null) {
+                if (backupText == null) {
+                  toast("Backup NOT saved. Please try again.");
+                  return;
+                }
+                try (OutputStream out = getContentResolver().openOutputStream(data.getData(), "wt")) {
+                  out.write(backupText.getBytes(StandardCharsets.UTF_8));
+                  toast("Backup saved");
+                } catch (Exception e) {
+                  toast("Backup NOT saved. Please try again.");
+                }
+                backupText = null;
+              }
+            }
+
+            @Override
+            public void onBackPressed() {
+              web.evaluateJavascript(asset("back.js"), handled -> {
+                if (!"true".equals(handled)) finish();
+              });
+            }
+
+            @Override
+            protected void onPause() {
+              web.evaluateJavascript("if(cur.f.name&&document.getElementById('patView').style.display!='none')persist()", null);
+              super.onPause();
+            }
+
+            private String asset(String name) {
+              try (java.io.InputStream in = getAssets().open(name);
+                   java.util.Scanner sc = new java.util.Scanner(in, "UTF-8").useDelimiter("\\A")) {
+                return sc.hasNext() ? sc.next() : "";
+              } catch (java.io.IOException e) {
+                return "";
+              }
+            }
+
+            private void toast(String t) {
+              Toast.makeText(this, t, Toast.LENGTH_LONG).show();
+            }
+          }
           END
       - name: Add signing key
         env:
@@ -101,4 +284,3 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "v1.${{ github.run_number }}" DentalCare.apk --title "Dental Care 1.${{ github.run_number }}" --notes "Android app"
-
